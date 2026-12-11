@@ -17,7 +17,6 @@ cmake_install.cmake
 *.tlog
 *.log
 GEMINI.md
-.gitignore
 
 # Python artifacts
 __pycache__/
