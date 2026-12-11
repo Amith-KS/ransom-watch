@@ -1,0 +1,30 @@
+# Build directories and CMake/MSVC artifacts
+/build/
+/out/
+/.vs/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+*.dir/
+*.vcxproj*
+*.slnx
+*.sln
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.tlog
+*.log
+GEMINI.md
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Temporary / test CSV captures (keep training datasets under ml/data/)
+/*.csv
+*_test.csv
+!ml/data/**/*.csv
