@@ -125,6 +125,7 @@ def main():
     parser = argparse.ArgumentParser(description="Train XGBoost behavioral model and export C++ header.")
     parser.add_argument("--data-dir", default="ml/data", help="Directory containing benign/ and ransom/ CSV folders")
     parser.add_argument("--out", default="src/xgb_model.hpp", help="Output C++ header path")
+    parser.add_argument("--json-out", default="ml/xgb_model.json", help="Output XGBoost JSON model path")
     parser.add_argument("--threshold", type=float, default=0.80, help="Validation probability threshold")
     parser.add_argument("--no-export", action="store_true", help="Run validation only without writing C++ header")
     args = parser.parse_args()
@@ -209,6 +210,9 @@ def main():
         out.write("}\n\n} // namespace xgb_model\n")
 
     print(f"Wrote {args.out} ({len(trees)} trees, {n_feat} features) successfully.")
+    if args.json_out:
+        final_model.get_booster().save_model(args.json_out)
+        print(f"Wrote {args.json_out} successfully.")
 
 
 if __name__ == "__main__":
