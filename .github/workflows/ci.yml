@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ML dependencies
+        run: python -m pip install --upgrade pip && pip install -r ml/requirements.txt
+
+      - name: Configure CMake
+        run: cmake -S . -B build
+
+      - name: Build Release binaries and tests
+        run: cmake --build build --config Release
+
+      - name: Run C++ unit tests (CTest)
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Verify Python vs C++ ML inference parity
+        run: python tests/test_ml_parity.py --exe build/Release/ransom_watch_tests.exe

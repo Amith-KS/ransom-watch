@@ -256,12 +256,33 @@ private:
         if (!IsEqualGUID(prov, kKernelFileGuid)) return;
 
         uint32_t pid = record->EventHeader.ProcessId;
-        if (pid == 0 || pid == 4 || pid == 0xFFFFFFFF || pid == selfPid_) return;
+        if (pid == 0 || pid == 0xFFFFFFFF || pid == selfPid_) return;
 
         uint64_t fileObj = 0;
         uint64_t fileKey = 0;
         ReadUint64Prop(record, L"FileObject", fileObj);
         ReadUint64Prop(record, L"FileKey", fileKey);
+
+        // Attribute System (pid == 4) Lazy Writer flushes back to the opening user PID
+        // only when no direct WriteFile was observed on that FileObject (e.g. MapViewOfFile).
+        if (pid == 4) {
+            if (id == 16 && fileObj != 0) {
+                FileOwnerInfo owner{};
+                if (fileOwnerMap_.Get(fileObj, owner) && !owner.hasDirectWrite &&
+                    owner.pid != 0 && owner.pid != 4 && owner.pid != selfPid_) {
+                    std::wstring mappedPath = LookupPath(fileObj, fileKey);
+                    if (!mappedPath.empty()) {
+                        owner.hasDirectWrite = true;
+                        fileOwnerMap_.Put(fileObj, owner);
+                        Enqueue({owner.pid, FileAction::Write, std::move(mappedPath), std::chrono::steady_clock::now()});
+                    }
+                }
+            } else if (id == 14 && fileObj != 0) {
+                fileObjMap_.Erase(fileObj);
+                fileOwnerMap_.Erase(fileObj);
+            }
+            return;
+        }
 
         if (id == 10) {
             std::wstring raw = ReadStringProp(record, L"FileName");
@@ -275,7 +296,10 @@ private:
         }
 
         if (id == 14) {
-            if (fileObj != 0) fileObjMap_.Erase(fileObj);
+            if (fileObj != 0) {
+                fileObjMap_.Erase(fileObj);
+                fileOwnerMap_.Erase(fileObj);
+            }
             return;
         }
 
@@ -285,6 +309,9 @@ private:
             if (raw.empty()) raw = ReadStringProp(record, L"OpenPath");
             path = mapper_.NtToWin32(raw);
             CachePath(fileObj, fileKey, path);
+            if (fileObj != 0 && !path.empty()) {
+                fileOwnerMap_.Put(fileObj, FileOwnerInfo{pid, false});
+            }
             if (id == 30 && !path.empty()) {
                 Enqueue({pid, FileAction::Create, std::move(path), std::chrono::steady_clock::now()});
             }
@@ -293,6 +320,13 @@ private:
 
         if (id == 16) {
             path = LookupPath(fileObj, fileKey);
+            if (fileObj != 0) {
+                FileOwnerInfo owner{};
+                if (fileOwnerMap_.Get(fileObj, owner) && !owner.hasDirectWrite) {
+                    owner.hasDirectWrite = true;
+                    fileOwnerMap_.Put(fileObj, owner);
+                }
+            }
             if (!path.empty()) {
                 Enqueue({pid, FileAction::Write, std::move(path), std::chrono::steady_clock::now()});
             }
@@ -331,9 +365,15 @@ private:
     PathMapper mapper_;
     rw::TraceFlusher flusher_;
     rw::ProcessCache processes_;
+    struct FileOwnerInfo {
+        uint32_t pid = 0;
+        bool hasDirectWrite = false;
+    };
+
     static constexpr size_t kMaxCachedPaths = 50000;
     BoundedLruCache<uint64_t, std::wstring> fileObjMap_{kMaxCachedPaths};
     BoundedLruCache<uint64_t, std::wstring> fileKeyMap_{kMaxCachedPaths};
+    BoundedLruCache<uint64_t, FileOwnerInfo> fileOwnerMap_{kMaxCachedPaths};
 
     std::mutex queueMtx_;
     std::condition_variable cv_;

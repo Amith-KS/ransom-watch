@@ -32,6 +32,9 @@ void PrintUsage() {
               << "  --rule-threshold <0-100>   Rule score alert threshold; 0 disables rule-only alerts (default: 65)\n"
               << "  --ml-threshold <0.0-1.0>   XGBoost probability threshold (default: 0.80)\n"
               << "  --filter <path-prefix>     Only monitor paths starting with prefix\n"
+              << "  --canary-dir <dir>         Deploy hash-verified decoy canaries in dir (repeatable)\n"
+              << "  --allow-process <name>     Allowlist process name or full path (repeatable)\n"
+              << "  --strict-signed            Do not require both ML and rule hits for signed binaries\n"
               << "  --csv <file>               Write evaluated window features to CSV\n"
               << "  --suspend                  Suspend non-protected process trees on alert\n"
               << "  -h, --help                 Show this help message\n";
@@ -86,6 +89,12 @@ int main(int argc, char* argv[]) {
             }
         } else if (arg == "--filter" && i + 1 < argc) {
             cfg.filterPrefix = Utf8ToWide(argv[++i]);
+        } else if (arg == "--canary-dir" && i + 1 < argc) {
+            cfg.canaryDirs.push_back(Utf8ToWide(argv[++i]));
+        } else if (arg == "--allow-process" && i + 1 < argc) {
+            cfg.allowProcesses.push_back(Utf8ToWide(argv[++i]));
+        } else if (arg == "--strict-signed") {
+            cfg.relaxSigned = false;
         } else if (arg == "--csv" && i + 1 < argc) {
             cfg.csvPath = argv[++i];
         } else if (arg == "--suspend") {
@@ -96,6 +105,8 @@ int main(int argc, char* argv[]) {
             return 1;
         }
     }
+
+    BehaviorDetector detector(cfg);
 
     EtwCollector collector(L"RansomWatchETWSession");
     gCollector = &collector;
@@ -108,10 +119,10 @@ int main(int argc, char* argv[]) {
     std::cout << "[ransom_watch] ETW session active (window=" << cfg.windowMs
               << "ms, rule_threshold=" << cfg.ruleThreshold
               << ", ml_threshold=" << cfg.mlThreshold
+              << ", canaries=" << detector.DeployedCanaryCount()
+              << ", relax_signed=" << (cfg.relaxSigned ? "on" : "off")
               << ", suspend=" << (cfg.suspendOnAlert ? "on" : "off")
-              << "). Press Ctrl+C to stop.\n";
-
-    BehaviorDetector detector(cfg);
+              << "). Press Ctrl+C to stop." << std::endl;
 
     std::thread worker([&] {
         TelemetryEvent ev;
@@ -124,6 +135,6 @@ int main(int argc, char* argv[]) {
     collector.Stop();
     worker.join();
 
-    std::cout << "[ransom_watch] Stopped cleanly.\n";
+    std::cout << "[ransom_watch] Stopped cleanly." << std::endl;
     return 0;
 }

@@ -130,9 +130,16 @@ private:
 inline bool IsBackupTampering(std::wstring c) {
     for (auto& ch : c) ch = static_cast<wchar_t>(std::towlower(ch));
     auto has = [&](const wchar_t* s) { return c.find(s) != std::wstring::npos; };
-    return (has(L"vssadmin") && has(L"delete") && has(L"shadows")) ||
+    return (has(L"vssadmin") && ((has(L"delete") && has(L"shadows")) ||
+                                 (has(L"resize") && has(L"shadowstorage")))) ||
            (has(L"wmic") && has(L"shadowcopy") && has(L"delete")) ||
-           (has(L"wbadmin") && has(L"delete"));
+           (has(L"wbadmin") && has(L"delete")) ||
+           (has(L"bcdedit") && ((has(L"recoveryenabled") && has(L"no")) ||
+                                (has(L"bootstatuspolicy") && has(L"ignoreallfailures")))) ||
+           (has(L"diskshadow") && (has(L"delete") || has(L"/s") || has(L"-s"))) ||
+           (has(L"win32_shadowcopy") && (has(L"delete") ||
+                                         has(L"remove-ciminstance") ||
+                                         has(L"remove-wmiobject")));
 }
 
 }  // namespace rw
