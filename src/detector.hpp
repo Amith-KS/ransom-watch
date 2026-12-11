@@ -472,7 +472,9 @@ private:
         };
         const double mlProb = xgb_model::PredictProbability(features);
         const bool mlHit = (mlProb >= cfg_.mlThreshold) && (uniqueFiles.size() >= 2);
-        const bool ruleHit = (cfg_.ruleThreshold > 0) && (score >= cfg_.ruleThreshold) && (uniqueFiles.size() >= 2);
+        const bool ruleCorroborated = (mlProb >= 0.35) || (cfg_.mlThreshold >= 1.0);
+        const bool ruleHit = (cfg_.ruleThreshold > 0) && (score >= cfg_.ruleThreshold) &&
+                             (uniqueFiles.size() >= 2) && ruleCorroborated;
 
         std::wstring displayName = procNames_.count(rootPid) ? procNames_[rootPid] : procNames_[triggerPid];
         std::wstring imagePath = procImagePaths_.count(rootPid) ? procImagePaths_[rootPid] : procImagePaths_[triggerPid];

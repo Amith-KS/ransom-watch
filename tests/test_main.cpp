@@ -285,17 +285,22 @@ void TestDetectorInPlaceResampling() {
     det.ProcessEvent({8001, FileAction::ProcessStart, L"C:\\temp\\encryptor.exe", t0, 100, L""});
 
     std::vector<fs::path> files;
-    for (int i = 0; i < 8; ++i) {
-        fs::path p = tmp.dir / (L"file_" + std::to_wstring(i) + L".txt");
-        WritePlaintextFile(p, 8192);
-        files.push_back(p);
-        det.ProcessEvent({8001, FileAction::Write, p.wstring(), t0 + std::chrono::milliseconds(i)});
+    for (int d = 0; d < 3; ++d) {
+        fs::path sub = tmp.dir / (L"sub_" + std::to_wstring(d));
+        std::error_code ec;
+        fs::create_directories(sub, ec);
+        for (int f = 0; f < 5; ++f) {
+            fs::path p = sub / (L"file_" + std::to_wstring(f) + L".txt");
+            WritePlaintextFile(p, 8192);
+            files.push_back(p);
+            det.ProcessEvent({8001, FileAction::Write, p.wstring(), t0 + std::chrono::milliseconds(d * 5 + f)});
+        }
     }
     RW_CHECK(alerts.str().empty());
 
     // 100 ms later, same process overwrites the same paths in-place (no rename) with random bytes
     auto t1 = t0 + std::chrono::milliseconds(100);
-    for (int i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < files.size(); ++i) {
         WriteRandomFile(files[i], 8192, 900ULL + static_cast<uint64_t>(i));
         det.ProcessEvent({8001, FileAction::Write, files[i].wstring(), t1 + std::chrono::milliseconds(i)});
     }
@@ -375,6 +380,32 @@ void TestDetectorAllowlistAndEscaping() {
     RW_CHECK(csvContent.find("\"bad,\"\"app\"\".exe\"") != std::string::npos);
 }
 
+void TestDetectorRuleSuppressedByLowMl() {
+    TempDirGuard tmp(L"det_lowml");
+    std::ostringstream alerts;
+    DetectorConfig cfg;
+    cfg.alertStream = &alerts;
+    cfg.filterPrefix = tmp.dir.wstring();
+    BehaviorDetector det(cfg);
+
+    auto t0 = std::chrono::steady_clock::now();
+    det.ProcessEvent({9100, FileAction::ProcessStart, L"C:\\temp\\unsigned_cache_app.exe", t0, 100, L""});
+
+    // Simulate cache/build activity across 26 files & 4 dirs (high rule score, low ML prob)
+    for (int d = 0; d < 4; ++d) {
+        fs::path sub = tmp.dir / (L"d" + std::to_wstring(d));
+        std::error_code ec;
+        fs::create_directories(sub, ec);
+        for (int f = 0; f < 7; ++f) {
+            fs::path p = sub / (L"cache_" + std::to_wstring(f) + L".dat");
+            WritePlaintextFile(p, 4096);
+            det.ProcessEvent({9100, FileAction::Create, p.wstring(), t0 + std::chrono::milliseconds(d * 10 + f)});
+            det.ProcessEvent({9100, FileAction::Write, p.wstring(), t0 + std::chrono::milliseconds(d * 10 + f + 1)});
+        }
+    }
+    RW_CHECK(alerts.str().empty());
+}
+
 void TestXgbModelSanity() {
     const float benign[xgb_model::kFeatureCount] = {
         3.0f, 2.0f, 0.0f, 0.0f, 2.0f, 1.0f, 0.0f, 4.3f, 0.0f, 20.0f, 0.0f, 0.0f, 1.5f, 2.0f
@@ -429,6 +460,7 @@ int main(int argc, char* argv[]) {
         {"DetectorInPlaceResampling", TestDetectorInPlaceResampling},
         {"DetectorProcessTreeShellBoundary", TestDetectorProcessTreeShellBoundary},
         {"DetectorAllowlistAndEscaping", TestDetectorAllowlistAndEscaping},
+        {"DetectorRuleSuppressedByLowMl", TestDetectorRuleSuppressedByLowMl},
         {"XgbModelSanity", TestXgbModelSanity},
     };
 

@@ -3,6 +3,8 @@
 #include <winternl.h>
 #include <wintrust.h>
 #include <softpub.h>
+#include <mscat.h>
+#include <bcrypt.h>
 #include <algorithm>
 #include <chrono>
 #include <cwctype>
@@ -147,10 +149,79 @@ public:
         LONG status = WinVerifyTrust(nullptr, &policyGuid, &wt);
         wt.dwStateAction = WTD_STATEACTION_CLOSE;
         WinVerifyTrust(nullptr, &policyGuid, &wt);
-        return status == ERROR_SUCCESS;
+        if (status == ERROR_SUCCESS) return true;
+
+        if (IsCatalogSigned(path)) return true;
+
+        // Microsoft Store (MSIX) packages under %ProgramFiles%\WindowsApps are
+        // ACL-protected (TrustedInstaller) and signed via AppxSignature.p7x.
+        std::wstring lower = ToLower(path);
+        wchar_t sysDrive[MAX_PATH] = {};
+        if (GetEnvironmentVariableW(L"ProgramFiles", sysDrive, MAX_PATH) > 0) {
+            std::wstring winApps = ToLower(sysDrive) + L"\\windowsapps\\";
+            if (lower.rfind(winApps, 0) == 0) return true;
+        }
+        return false;
     }
 
 private:
+    static bool IsCatalogSigned(const std::wstring& path) {
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) return false;
+
+        HCATADMIN hAdmin = nullptr;
+        if (!CryptCATAdminAcquireContext2(&hAdmin, nullptr, BCRYPT_SHA256_ALGORITHM, nullptr, 0)) {
+            CloseHandle(hFile);
+            return false;
+        }
+
+        DWORD hashSize = 0;
+        CryptCATAdminCalcHashFromFileHandle2(hAdmin, hFile, &hashSize, nullptr, 0);
+        if (hashSize == 0) {
+            CryptCATAdminReleaseContext(hAdmin, 0);
+            CloseHandle(hFile);
+            return false;
+        }
+
+        std::vector<BYTE> hash(hashSize);
+        bool ok = false;
+        if (CryptCATAdminCalcHashFromFileHandle2(hAdmin, hFile, &hashSize, hash.data(), 0)) {
+            HCATINFO hCat = CryptCATAdminEnumCatalogFromHash(hAdmin, hash.data(), hashSize, 0, nullptr);
+            if (hCat) {
+                CATALOG_INFO ci{};
+                ci.cbStruct = sizeof(ci);
+                if (CryptCATCatalogInfoFromContext(hCat, &ci, 0)) {
+                    WINTRUST_CATALOG_INFO wci{};
+                    wci.cbStruct = sizeof(wci);
+                    wci.pcwszCatalogFilePath = ci.wszCatalogFile;
+                    wci.pcwszMemberFilePath = path.c_str();
+                    wci.hMemberFile = hFile;
+                    wci.pbCalculatedFileHash = hash.data();
+                    wci.cbCalculatedFileHash = hashSize;
+
+                    GUID policyGuid = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+                    WINTRUST_DATA wt{};
+                    wt.cbStruct = sizeof(wt);
+                    wt.dwUIChoice = WTD_UI_NONE;
+                    wt.fdwRevocationChecks = WTD_REVOKE_NONE;
+                    wt.dwUnionChoice = WTD_CHOICE_CATALOG;
+                    wt.pCatalog = &wci;
+                    wt.dwStateAction = WTD_STATEACTION_VERIFY;
+                    wt.dwProvFlags = WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL;
+
+                    LONG status = WinVerifyTrust(nullptr, &policyGuid, &wt);
+                    wt.dwStateAction = WTD_STATEACTION_CLOSE;
+                    WinVerifyTrust(nullptr, &policyGuid, &wt);
+                    ok = (status == ERROR_SUCCESS);
+                }
+                CryptCATAdminReleaseCatalogContext(hAdmin, hCat, 0);
+            }
+        }
+        CryptCATAdminReleaseContext(hAdmin, 0);
+        CloseHandle(hFile);
+        return ok;
+    }
     std::unordered_map<std::wstring, std::wstring> deviceToDrive_;
     std::chrono::steady_clock::time_point lastRefresh_{};
 };
