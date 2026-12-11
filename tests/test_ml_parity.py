@@ -4,6 +4,7 @@ import subprocess
 import sys
 import numpy as np
 import pandas as pd
+import xgboost as xgb
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(REPO_ROOT, "ml"))
@@ -19,6 +20,7 @@ def main():
         help="Path to ransom_watch_tests.exe supporting --ml-eval",
     )
     parser.add_argument("--data-dir", default=os.path.join(REPO_ROOT, "ml", "data"))
+    parser.add_argument("--model-json", default=os.path.join(REPO_ROOT, "ml", "xgb_model.json"))
     parser.add_argument("--tol", type=float, default=1e-4)
     args = parser.parse_args()
 
@@ -29,12 +31,6 @@ def main():
     ransom_df = load_folder(os.path.join(args.data_dir, "ransom"), 1)
     df = pd.concat([benign_df, ransom_df], ignore_index=True)
 
-    pos_all = int((df["label"] == 1).sum())
-    neg_all = int((df["label"] == 0).sum())
-    model = make_model(neg_all / max(1, pos_all))
-    X_all = df[FEATURES].astype(np.float32)
-    model.fit(X_all, df["label"])
-
     # Sample rows evenly across every workload file for fast, broad parity coverage
     sample_frames = []
     for _, grp_df in df.groupby("group"):
@@ -43,7 +39,17 @@ def main():
     sample_df = pd.concat(sample_frames, ignore_index=True)
 
     X_sample = sample_df[FEATURES].astype(np.float32)
-    py_probs = model.predict_proba(X_sample)[:, 1]
+
+    if os.path.exists(args.model_json):
+        booster = xgb.Booster()
+        booster.load_model(args.model_json)
+        py_probs = booster.predict(xgb.DMatrix(X_sample))
+    else:
+        pos_all = int((df["label"] == 1).sum())
+        neg_all = int((df["label"] == 0).sum())
+        model = make_model(neg_all / max(1, pos_all))
+        model.fit(df[FEATURES].astype(np.float32), df["label"])
+        py_probs = model.predict_proba(X_sample)[:, 1]
 
     csv_lines = "\n".join(",".join(f"{float(v):.8g}" for v in row) for row in X_sample.values) + "\n"
     proc = subprocess.run(
